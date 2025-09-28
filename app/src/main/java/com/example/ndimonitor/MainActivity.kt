@@ -10,12 +10,14 @@ import android.hardware.camera2.*
 import android.media.Image
 import android.media.ImageReader
 import android.os.Bundle
+import android.os.CountDownTimer
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.Toast
@@ -53,6 +55,9 @@ class MainActivity : AppCompatActivity() {
     private var cameraId: String = ""
     private val yuvConverter = YUVConverter()
 
+    // Screen dimming variables (Option 3 additions)
+    private var dimTimer: CountDownTimer? = null
+    private var originalBrightness: Float = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -316,6 +321,54 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // Screen dimming functions (Option 3 additions)
+    private fun startDimTimer() {
+        dimTimer?.cancel()
+
+        // Reset brightness to full
+        val layoutParams = window.attributes
+        layoutParams.screenBrightness = originalBrightness
+        window.attributes = layoutParams
+
+        Log.d(TAG, "Starting 30-second dim timer")
+
+        // Start 30-second timer
+        dimTimer = object : CountDownTimer(30000, 5000) { // Check every 5 seconds
+            override fun onTick(millisUntilFinished: Long) {
+                Log.d(TAG, "Dim timer: ${millisUntilFinished / 1000}s remaining")
+            }
+
+            override fun onFinish() {
+                Log.d(TAG, "Dimming screen to 10% brightness")
+                // Dim screen to 10% brightness
+                val layoutParams = window.attributes
+                layoutParams.screenBrightness = 0.1f // 10% brightness
+                window.attributes = layoutParams
+            }
+        }.start()
+    }
+
+    private fun stopDimTimer() {
+        dimTimer?.cancel()
+        dimTimer = null
+
+        // Restore normal screen brightness
+        val layoutParams = window.attributes
+        layoutParams.screenBrightness = originalBrightness
+        window.attributes = layoutParams
+
+        Log.d(TAG, "Dim timer stopped, brightness restored")
+    }
+
+    // Reset dim timer on user interaction (Option 3 addition)
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (isStreaming) {
+            Log.d(TAG, "User interaction detected, resetting dim timer")
+            startDimTimer()
+        }
+    }
+
     class YUVConverter {
         companion object {
             // Pre-calculated conversion constants using fixed-point arithmetic (x1024)
@@ -406,7 +459,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-
     private suspend fun startStreaming() {
         if (!isStreaming && isCameraReady) {
             val sourceName = sourceNameEdit.text.toString().trim().ifEmpty { "Android Camera" }
@@ -418,6 +470,14 @@ class MainActivity : AppCompatActivity() {
                         isStreaming = true
                         startStreamButton.isEnabled = false
                         stopStreamButton.isEnabled = true
+
+                        // Store original brightness and keep screen on (Option 3 updates)
+                        originalBrightness = window.attributes.screenBrightness
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+                        // Start dim timer (Option 3 addition)
+                        startDimTimer()
+
                         Toast.makeText(this@MainActivity, "NDI streaming started", Toast.LENGTH_SHORT).show()
                         Log.d(TAG, "NDI streaming started successfully")
                     } else {
@@ -441,18 +501,19 @@ class MainActivity : AppCompatActivity() {
             try {
                 Log.d(TAG, "Stopping NDI streaming")
 
-                // Mark as not streaming FIRST to stop frame sending
                 isStreaming = false
-
-                // Give a moment for any in-progress frames to finish
                 kotlinx.coroutines.delay(100)
 
-                // Now safely destroy the sender
                 ndiStreamer?.stop()
                 ndiStreamer = null
 
                 startStreamButton.isEnabled = true
                 stopStreamButton.isEnabled = false
+
+                // Stop dim timer and restore normal screen behavior (Option 3 updates)
+                stopDimTimer()
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
                 Toast.makeText(this, "NDI streaming stopped", Toast.LENGTH_SHORT).show()
                 Log.d(TAG, "NDI streaming stopped successfully")
             } catch (e: Exception) {
@@ -490,11 +551,18 @@ class MainActivity : AppCompatActivity() {
         Log.d(TAG, "Activity paused")
         closeCamera()
         stopBackgroundThread()
+
+        // Stop dim timer when pausing (Option 3 addition)
+        stopDimTimer()
     }
 
     override fun onDestroy() {
         Log.d(TAG, "Activity destroyed")
         super.onDestroy()
+
+        // Clean up dim timer (Option 3 addition)
+        dimTimer?.cancel()
+
         CoroutineScope(Dispatchers.Main).launch {
             stopStreaming()
             closeCamera()
